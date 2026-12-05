@@ -23,7 +23,10 @@ function setCache(key, value) {
 
 async function fetchJson(url) {
   const res = await fetch(url, {
-    headers: { Accept: "application/json" },
+    headers: {
+      Accept: "application/json",
+      "User-Agent": "Mozilla/5.0 (compatible; RobloxGroupProxy/1.0)",
+    },
     cache: "no-store",
   });
   if (!res.ok) {
@@ -85,13 +88,18 @@ export async function GET(request) {
       getGroupMembers(groupId, 100).catch(() => ({ data: [], count: 0 })),
     ]);
 
-    const memberList = (membersData.data || []).map((entry) => ({
-      userId: entry.user?.userId,
-      username: entry.user?.username,
-      displayName: entry.user?.displayName,
-    })).filter((m) => m.userId);
+    const memberList = (membersData.data || [])
+      .map((entry) => ({
+        userId: entry.user?.userId,
+        username: entry.user?.username,
+        displayName: entry.user?.displayName,
+      }))
+      .filter((m) => m.userId);
 
-    const totalCount = membersData.count ?? memberList.length;
+    const totalCount =
+      typeof groupInfo.memberCount === "number" && groupInfo.memberCount > 0
+        ? groupInfo.memberCount
+        : membersData.count || memberList.length;
 
     const randomPicks = pickRandom(memberList, 3);
     const avatarUrls = await getAvatarUrls(randomPicks.map((m) => m.userId));
