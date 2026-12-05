@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 
 const ROBLOX_GROUP_API = "https://groups.roblox.com/v1/groups";
-const ROBLOX_USERS_API = "https://groups.roblox.com/v1/groups";
-const THUMBNAIL_API = "https://thumbnails.roblox.com/v1/users/avatar-headshot";
+const ROBLOX_ROLES_API = "https://groups.roblox.com/v1/groups";
+const ROBLOX_ROLE_USERS_API = "https://groups.roproxy.com/v1/groups";
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const cache = new Map();
@@ -39,21 +39,13 @@ async function getGroupInfo(groupId) {
   return fetchJson(`${ROBLOX_GROUP_API}/${groupId}`);
 }
 
-async function getGroupMembers(groupId, limit = 100) {
-  const url = `${ROBLOX_USERS_API}/${groupId}/users?limit=${limit}&sortOrder=Asc`;
-  return fetchJson(url);
+async function getGroupRoles(groupId) {
+  return fetchJson(`${ROBLOX_ROLES_API}/${groupId}/roles`);
 }
 
-async function getAvatarUrls(userIds) {
-  if (!userIds.length) return {};
-  const idsParam = userIds.join(",");
-  const url = `${THUMBNAIL_API}?userIds=${idsParam}&size=100x100&format=Png&isCircular=false`;
-  const data = await fetchJson(url);
-  const map = {};
-  for (const item of data.data || []) {
-    map[item.targetId] = item.imageUrl || "";
-  }
-  return map;
+async function getRoleMembers(groupId, roleId, limit = 100) {
+  const url = `${ROBLOX_ROLE_USERS_API}/${groupId}/roles/${roleId}/users?limit=${limit}&sortOrder=Asc`;
+  return fetchJson(url);
 }
 
 function pickRandom(arr, count) {
@@ -83,32 +75,46 @@ export async function GET(request) {
   }
 
   try {
-    const [groupInfo, membersData] = await Promise.all([
+    const [groupInfo, rolesData] = await Promise.all([
       getGroupInfo(groupId),
-      getGroupMembers(groupId, 100).catch(() => ({ data: [], count: 0 })),
+      getGroupRoles(groupId).catch(() => ({ roles: [] })),
     ]);
 
-    const memberList = (membersData.data || [])
-      .map((entry) => ({
-        userId: entry.user?.userId,
-        username: entry.user?.username,
-        displayName: entry.user?.displayName,
-      }))
-      .filter((m) => m.userId);
+    const roles = rolesData.roles || [];
+    const baseRole = roles.find((r) => r.isBase) || roles.find((r) => r.rank === 1);
+
+    let baseMembers = [];
+    if (baseRole) {
+      try {
+        const baseMembersData = await getRoleMembers(groupId, baseRole.id, 100);
+        baseMembers = (baseMembersData.data || [])
+          .map((entry) => ({
+            userId: entry.user?.userId,
+            username: entry.user?.username,
+            displayName: entry.user?.displayName,
+            roleId: baseRole.id,
+            roleName: baseRole.name,
+            roleRank: baseRole.rank,
+          }))
+          .filter((m) => m.userId);
+      } catch {
+        baseMembers = [];
+      }
+    }
+
+    const randomPicks = pickRandom(baseMembers, 3);
 
     const totalCount =
       typeof groupInfo.memberCount === "number" && groupInfo.memberCount > 0
         ? groupInfo.memberCount
-        : membersData.count || memberList.length;
+        : baseMembers.length;
 
-    const randomPicks = pickRandom(memberList, 3);
-    const avatarUrls = await getAvatarUrls(randomPicks.map((m) => m.userId));
-
-    const avatars = randomPicks.map((m) => ({
-      userId: m.userId,
-      username: m.username,
-      displayName: m.displayName,
-      avatarUrl: avatarUrls[m.userId] || "",
+    const roleList = roles.map((r) => ({
+      id: r.id,
+      name: r.name,
+      rank: r.rank,
+      memberCount: r.memberCount ?? 0,
+      isBase: !!r.isBase,
     }));
 
     const result = {
@@ -123,7 +129,14 @@ export async function GET(request) {
           }
         : null,
       memberCount: totalCount,
-      avatars,
+      roles: roleList,
+      baseRoleMembers: baseMembers,
+      randomMembers: randomPicks.map((m) => ({
+        userId: m.userId,
+        username: m.username,
+        displayName: m.displayName,
+        roleName: m.roleName,
+      })),
     };
 
     setCache(cacheKey, result);
